@@ -6,13 +6,16 @@ namespace App\Http\Controllers;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use App\Services\Analytics\DashboardAnalyticsService;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class DashboardController extends Controller
 {
-    public function index(Request $request): Response
-    {
+       public function index(
+        Request $request,
+        DashboardAnalyticsService $analyticsService,
+    ): Response {
         $validated = $request->validate([
             'period' => [
                 'nullable',
@@ -43,67 +46,11 @@ class DashboardController extends Controller
             'No restaurant is associated with this user.',
         );
 
-        $period = $validated['period'] ?? '30_days';
-        $timezone = $restaurant->timezone;
+        $dashboardData = $analyticsService->getDashboardData(
+            $restaurant,
+            $validated,
+        );
 
-        $now = CarbonImmutable::now($timezone);
-
-        [$startDate, $endDate] = match ($period) {
-            'today' => [
-                $now->startOfDay(),
-                $now->endOfDay(),
-            ],
-            '7_days' => [
-                $now->subDays(6)->startOfDay(),
-                $now->endOfDay(),
-            ],
-            '30_days' => [
-                $now->subDays(29)->startOfDay(),
-                $now->endOfDay(),
-            ],
-            'custom' => [
-                CarbonImmutable::parse(
-                    $validated['start_date'],
-                    $timezone,
-                )->startOfDay(),
-                CarbonImmutable::parse(
-                    $validated['end_date'],
-                    $timezone,
-                )->endOfDay(),
-            ],
-        };
-
-        $orders = $restaurant
-            ->orders()
-            ->whereBetween('ordered_at', [
-                $startDate->utc(),
-                $endDate->utc(),
-            ]);
-
-        $totalSales = (clone $orders)->sum('total');
-        $totalOrders = (clone $orders)->count();
-        $averageOrderValue = (clone $orders)->avg('total');
-
-        $uniqueCustomers = (clone $orders)
-            ->whereNotNull('customer_id')
-            ->distinct()
-            ->count('customer_id');
-
-        return Inertia::render('Dashboard', [
-            'analytics' => [
-                'totalSales' => round((float) $totalSales, 2),
-                'totalOrders' => $totalOrders,
-                'averageOrderValue' => round(
-                    (float) $averageOrderValue,
-                    2,
-                ),
-                'uniqueCustomers' => $uniqueCustomers,
-            ],
-            'filters' => [
-                'period' => $period,
-                'startDate' => $startDate->toDateString(),
-                'endDate' => $endDate->toDateString(),
-            ],
-        ]);
+        return Inertia::render('Dashboard', $dashboardData);
     }
 }
