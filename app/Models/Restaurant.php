@@ -1,5 +1,6 @@
 <?php
 
+declare(strict_types=1);
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
@@ -13,6 +14,10 @@ class Restaurant extends Model
         'timezone',
     ];
 
+    public function users(): HasMany
+    {
+        return $this->hasMany(User::class);
+    }
     public function customers(): HasMany
     {
         return $this->hasMany(Customer::class);
