@@ -27,7 +27,11 @@ class DashboardAnalyticsService
      *         period: string,
      *         startDate: string,
      *         endDate: string
-     *     }
+     *     },
+     *     salesTrend: array<int, array{
+     *         date: string,
+     *         revenue: float
+     *     }>
      * }
      */
     public function getDashboardData(
@@ -84,6 +88,18 @@ class DashboardAnalyticsService
             ->distinct()
             ->count('customer_id');
 
+        $salesTrend = (clone $orders)
+            ->selectRaw('DATE(ordered_at) as date, SUM(total) as revenue')
+            ->groupBy('date')
+            ->orderBy('date')
+            ->get()
+            ->map(static fn ($row): array => [
+                'date' => $row->date,
+                'revenue' => round((float) $row->revenue, 2),
+            ])
+            ->values()
+            ->all();
+
         return [
             'analytics' => [
                 'totalSales' => round((float) $totalSales, 2),
@@ -100,6 +116,8 @@ class DashboardAnalyticsService
                 'startDate' => $startDate->toDateString(),
                 'endDate' => $endDate->toDateString(),
             ],
+
+            'salesTrend' => $salesTrend,
         ];
     }
 }
