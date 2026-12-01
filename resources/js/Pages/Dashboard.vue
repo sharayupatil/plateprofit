@@ -3,6 +3,7 @@ import { Head, Link } from '@inertiajs/vue3';
 import AppLayout from '../Layouts/AppLayout.vue';
 import DateFilter from '../Components/Dashboard/DateFilter.vue';
 import KpiCards from '../Components/Dashboard/KpiCards.vue';
+import SalesTrendChart from '../Components/Dashboard/SalesTrendChart.vue';
 
 defineProps({
     analytics: {
@@ -11,6 +12,10 @@ defineProps({
     },
     filters: {
         type: Object,
+        required: true,
+    },
+    salesTrend: {
+        type: Array,
         required: true,
     },
 });
@@ -41,6 +46,7 @@ defineProps({
             </h2>
             <DateFilter :filters="filters" />
             <KpiCards :analytics="analytics" />
+            <SalesTrendChart :sales-trend="salesTrend" />
         </section>
 
         <section
