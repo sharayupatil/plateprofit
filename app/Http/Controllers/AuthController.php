@@ -1,17 +1,25 @@
 <?php
 
+declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\View\View;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class AuthController extends Controller
 {
-    public function create(): View
+    // //Blade view for login page
+    // public function create(): View
+    // {
+    //     return view('auth.login');
+    // }
+
+    public function create(): Response
     {
-        return view('auth.login');
+        return Inertia::render('Auth/Login');
     }
 
     public function store(Request $request): RedirectResponse
@@ -29,7 +37,6 @@ class AuthController extends Controller
 
         $request->session()->regenerate();
 
-        //return redirect()->intended(route('pos-imports.index'));
         return redirect()->intended(route('dashboard'));
     }
 

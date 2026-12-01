@@ -32,6 +32,15 @@ import NavLink from '../Components/NavLink.vue';
                     <NavLink href="/pos-imports/create">
                         Import CSV
                     </NavLink>
+
+                    <Link
+                        href="/logout"
+                        method="post"
+                        as="button"
+                        class="font-medium text-gray-600 transition hover:text-red-600"
+                    >
+                        Logout
+                    </Link>
                 </nav>
             </div>
         </header>
