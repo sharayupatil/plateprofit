@@ -31,6 +31,11 @@ class DashboardAnalyticsService
      *     salesTrend: array<int, array{
      *         date: string,
      *         revenue: float
+     *     },
+     *     topProducts: array<int, array{
+     *         name: string,
+     *         quantitySold: int,
+     *         revenue: float
      *     }>
      * }
      */
@@ -74,7 +79,7 @@ class DashboardAnalyticsService
 
         $orders = $restaurant
             ->orders()
-            ->whereBetween('ordered_at', [
+            ->whereBetween('orders.ordered_at', [
                 $startDate->utc(),
                 $endDate->utc(),
             ]);
@@ -99,6 +104,29 @@ class DashboardAnalyticsService
             ])
             ->values()
             ->all();
+        
+        $topProducts = (clone $orders)
+            ->join('order_items', 'orders.id', '=', 'order_items.order_id')
+            ->join('products', 'order_items.product_id', '=', 'products.id')
+            ->where('products.restaurant_id', $restaurant->id)
+            ->selectRaw('
+                products.id,
+                products.name,
+                SUM(order_items.quantity) as quantity_sold,
+                SUM(order_items.total) as revenue
+            ')
+            ->groupBy('products.id', 'products.name')
+            ->orderByDesc('quantity_sold')
+            ->orderBy('products.id')
+            ->limit(5)
+            ->get()
+            ->map(static fn ($product): array => [
+                'name' => $product->name,
+                'quantitySold' => (int) $product->quantity_sold,
+                'revenue' => round((float) $product->revenue, 2),
+            ])
+            ->values()
+            ->all();
 
         return [
             'analytics' => [
@@ -118,6 +146,7 @@ class DashboardAnalyticsService
             ],
 
             'salesTrend' => $salesTrend,
+            'topProducts' => $topProducts,
         ];
     }
 }

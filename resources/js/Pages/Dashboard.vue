@@ -4,6 +4,7 @@ import AppLayout from '../Layouts/AppLayout.vue';
 import DateFilter from '../Components/Dashboard/DateFilter.vue';
 import KpiCards from '../Components/Dashboard/KpiCards.vue';
 import SalesTrendChart from '../Components/Dashboard/SalesTrendChart.vue';
+import TopSellingProducts from '../Components/Dashboard/TopSellingProducts.vue';
 
 defineProps({
     analytics: {
@@ -15,6 +16,10 @@ defineProps({
         required: true,
     },
     salesTrend: {
+        type: Array,
+        required: true,
+    },
+    topProducts: {
         type: Array,
         required: true,
     },
@@ -47,6 +52,7 @@ defineProps({
             <DateFilter :filters="filters" />
             <KpiCards :analytics="analytics" />
             <SalesTrendChart :sales-trend="salesTrend" />
+            <TopSellingProducts :top-products="topProducts" />
         </section>
 
         <section
