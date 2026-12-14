@@ -197,4 +197,72 @@ class PosOrderTest extends TestCase
             'product_id' => $product->id,
         ]);
     }
+
+    public function test_pos_order_rejects_duplicate_external_order_id(): void
+    {
+        // 1. Create a restaurant
+        $restaurant = Restaurant::factory()->create();
+
+        // 2. Create a user belonging to the restaurant
+        $user = User::factory()->create([
+            'restaurant_id' => $restaurant->id,
+        ]);
+
+        // 3. Create a product belonging to the restaurant
+        $product = Product::factory()->create([
+            'restaurant_id' => $restaurant->id,
+        ]);
+
+        // 4. Authenticate with the required Sanctum ability
+        Sanctum::actingAs($user, ['orders:create']);
+
+        // 5. Prepare a valid POS order
+        $payload = [
+            'external_order_id' => 'POS-DUPLICATE-1001',
+            'ordered_at' => '2026-12-14 10:30:00',
+            'subtotal' => 25.00,
+            'discount' => 0,
+            'tax' => 0,
+            'total' => 25.00,
+            'payment_method' => 'card',
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'quantity' => 2,
+                    'unit_price' => 12.50,
+                ],
+            ],
+        ];
+
+        // 6. First request should succeed
+        $firstResponse = $this->postJson('/api/pos/orders', $payload);
+
+        $firstResponse->assertStatus(201);
+
+        // 7. Submit the same order again
+        $secondResponse = $this->postJson('/api/pos/orders', $payload);
+
+        // 8. Duplicate request should return HTTP 409
+        $secondResponse->assertStatus(409)
+            ->assertJsonPath(
+                'message',
+                'A POS order with this external order ID already exists.'
+            );
+
+        // 9. Verify only one order exists
+        $this->assertDatabaseCount('orders', 1);
+
+        // 10. Verify only one order item exists
+        $this->assertDatabaseCount('order_items', 1);
+
+        // 11. Verify the original order remains unchanged
+        $order = Order::where(
+            'external_order_id',
+            'POS-DUPLICATE-1001'
+        )->firstOrFail();
+
+        $this->assertEquals($firstResponse->json('order_id'), $order->id);
+
+        $this->assertCount(1, $order->items);
+    }
 }
