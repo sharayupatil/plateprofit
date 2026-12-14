@@ -7,12 +7,14 @@ namespace App\Services;
 use App\Models\Order;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\QueryException;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class PosOrderService
 {
     public function create(array $validated, int $restaurantId): Order
     {
+        $this->validateFinancials($validated);
         try {
             return DB::transaction(function () use ($validated, $restaurantId) {
 
@@ -33,7 +35,9 @@ class PosOrderService
                         'product_id' => $item['product_id'],
                         'quantity' => $item['quantity'],
                         'unit_price' => $item['unit_price'],
-                        'total' => $item['quantity'] * $item['unit_price'],
+                        'total' => $this->fromPence(
+                            $item['quantity'] * $this->toPence($item['unit_price'])
+                        ),
                     ]);
                 }
 
@@ -52,5 +56,65 @@ class PosOrderService
 
         throw $exception;
         }
+    }
+
+    private function validateFinancials(array $validated): void
+    {
+        $calculatedSubtotal = 0;
+
+        foreach ($validated['items'] as $item) {
+            $unitPrice = $this->toPence($item['unit_price']);
+
+            $calculatedSubtotal += $unitPrice * $item['quantity'];
+        }
+
+        $submittedSubtotal = $this->toPence($validated['subtotal']);
+
+        if ($calculatedSubtotal !== $submittedSubtotal) {
+            throw ValidationException::withMessages([
+                'subtotal' => 'Subtotal does not match the order items.',
+            ]);
+        }
+
+        $discount = $this->toPence($validated['discount'] ?? 0);
+        $tax = $this->toPence($validated['tax'] ?? 0);
+        $submittedTotal = $this->toPence($validated['total']);
+
+        if ($discount > $calculatedSubtotal) {
+            throw ValidationException::withMessages([
+                'discount' => 'Discount cannot exceed the subtotal.',
+            ]);
+        }
+
+        $calculatedTotal = $calculatedSubtotal - $discount + $tax;
+
+        if ($calculatedTotal !== $submittedTotal) {
+            throw ValidationException::withMessages([
+                'total' => 'Total does not match subtotal minus discount plus tax.',
+            ]);
+        }
+    }
+
+    private function toPence(string|int|float $amount): int
+    {
+        $value = (string) $amount;
+
+        [$pounds, $pence] = array_pad(
+            explode('.', $value, 2),
+            2,
+            '0'
+        );
+
+        return ((int) $pounds * 100)
+            + (int) str_pad($pence, 2, '0');
+    }
+
+    private function fromPence(int $amount): string
+    {
+        return sprintf(
+            '%d.%02d',
+            intdiv($amount, 100),
+            $amount % 100
+        );
     }
 }

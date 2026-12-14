@@ -28,13 +28,16 @@ class StorePosOrderRequest extends FormRequest
         return [
             'external_order_id' => ['required', 'string', 'max:255'],
             'ordered_at' => ['required', 'date'],
-            'subtotal' => ['required', 'numeric', 'min:0'],
-            'discount' => ['sometimes', 'numeric', 'min:0'],
-            'tax' => ['sometimes', 'numeric', 'min:0'],
-            'total' => ['required', 'numeric', 'min:0'],
+            // Monetary limits protect against unrealistic amounts and integer overflow.
+            // Values are restricted to two decimal places to match MySQL DECIMAL(12,2).
+            'subtotal' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:1000000'],
+            'discount' => ['sometimes', 'numeric', 'decimal:0,2', 'min:0', 'max:1000000'],
+            'tax' => ['sometimes', 'numeric', 'decimal:0,2', 'min:0', 'max:1000000'],
+            'total' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:1000000'],
             'payment_method' => ['nullable', 'string', 'max:50'],
 
-            'items' => ['required', 'array', 'min:1'],
+            // Limit order size to prevent excessively large payloads and calculations.
+            'items' => ['required', 'array', 'min:1', 'max:100'],
 
             'items.*.product_id' => [
                 'required',
@@ -46,8 +49,10 @@ class StorePosOrderRequest extends FormRequest
                     ),
             ],
 
-            'items.*.quantity' => ['required', 'integer', 'min:1'],
-            'items.*.unit_price' => ['required', 'numeric', 'min:0'],
+            // Quantity and unit price limits keep line-total calculations within
+            // safe integer bounds and the database's DECIMAL(12,2) precision.
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:10000'],
+            'items.*.unit_price' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:100000'],
         ];
     }
 }

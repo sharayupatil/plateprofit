@@ -10,6 +10,7 @@ use App\Models\Restaurant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class PosOrderTest extends TestCase
@@ -264,5 +265,96 @@ class PosOrderTest extends TestCase
         $this->assertEquals($firstResponse->json('order_id'), $order->id);
 
         $this->assertCount(1, $order->items);
+    }
+
+    #[DataProvider('invalidFinancialDataProvider')]
+    public function test_pos_order_rejects_inconsistent_financial_amounts(
+        array $financialValues,
+        string $expectedErrorField
+    ): void {
+        // Create a restaurant and authenticated user.
+        $restaurant = Restaurant::factory()->create();
+
+        $user = User::factory()->create([
+            'restaurant_id' => $restaurant->id,
+        ]);
+
+        // Create a product belonging to the restaurant.
+        $product = Product::factory()->create([
+            'restaurant_id' => $restaurant->id,
+        ]);
+
+        Sanctum::actingAs($user, ['orders:create']);
+
+        // Valid baseline: 2 x £12.50 = £25.00.
+        $payload = [
+            'external_order_id' => 'POS-FINANCIAL-TEST',
+            'ordered_at' => '2026-12-14 10:30:00',
+            'subtotal' => 25.00,
+            'discount' => 0,
+            'tax' => 0,
+            'total' => 25.00,
+            'payment_method' => 'card',
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'quantity' => 2,
+                    'unit_price' => 12.50,
+                ],
+            ],
+        ];
+
+        // Override financial values for this test scenario.
+        $payload = array_merge($payload, $financialValues);
+
+        // Send the POS order.
+        $response = $this->postJson('/api/pos/orders', $payload);
+
+        // Financial inconsistency must return HTTP 422.
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors([
+                $expectedErrorField,
+            ]);
+
+        // Invalid financial data must not create database records.
+        $this->assertDatabaseMissing('orders', [
+            'restaurant_id' => $restaurant->id,
+            'external_order_id' => 'POS-FINANCIAL-TEST',
+        ]);
+
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('order_items', 0);
+    }
+
+    public static function invalidFinancialDataProvider(): array
+    {
+        return [
+            'incorrect subtotal' => [
+                [
+                    'subtotal' => 100.00,
+                    'total' => 100.00,
+                ],
+                'subtotal',
+            ],
+
+            'discount exceeds subtotal' => [
+                [
+                    'subtotal' => 25.00,
+                    'discount' => 30.00,
+                    'total' => 0,
+                ],
+                'discount',
+            ],
+
+            'incorrect final total' => [
+                [
+                    'subtotal' => 25.00,
+                    'discount' => 5.00,
+                    'tax' => 2.00,
+                    'total' => 30.00,
+                ],
+                'total',
+            ],
+        ];
     }
 }
