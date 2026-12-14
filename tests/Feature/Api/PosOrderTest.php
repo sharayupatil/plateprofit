@@ -8,10 +8,12 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\Restaurant;
 use App\Models\User;
+use App\Services\PosOrderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
+use Illuminate\Database\QueryException;
 
 class PosOrderTest extends TestCase
 {
@@ -199,6 +201,8 @@ class PosOrderTest extends TestCase
         ]);
     }
 
+    //Database integrity and HTTP error handling
+    //Test that the POS order rejects duplicate external order IDs
     public function test_pos_order_rejects_duplicate_external_order_id(): void
     {
         // 1. Create a restaurant
@@ -265,6 +269,105 @@ class PosOrderTest extends TestCase
         $this->assertEquals($firstResponse->json('order_id'), $order->id);
 
         $this->assertCount(1, $order->items);
+    }
+
+    //Test Unathenticated POS order request
+    public function test_pos_order_requires_authentication(): void
+    {
+        // Attempt to create an order without a Sanctum token.
+        // The authentication middleware should reject the request
+        // before validation or order creation begins.
+        $response = $this->postJson('/api/pos/orders', []);
+
+        // HTTP 401 indicates that authentication is required.
+        $response->assertStatus(401);
+
+        // Unauthenticated requests must not create database records.
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('order_items', 0);
+    }
+
+    //Test missing token ability or insufficient permissions
+    public function test_pos_order_requires_orders_create_ability(): void
+    {
+        // Create a restaurant and an associated user.
+        $restaurant = Restaurant::factory()->create();
+
+        $user = User::factory()->create([
+            'restaurant_id' => $restaurant->id,
+        ]);
+
+        // Authenticate with read-only permission.
+        // The POS endpoint requires the orders:create ability.
+        Sanctum::actingAs($user, ['orders:read']);
+
+        // Attempt to create an order without the required permission.
+        $response = $this->postJson('/api/pos/orders', []);
+
+        // HTTP 403 confirms the user is authenticated
+        // but does not have permission to create orders.
+        $response->assertStatus(403);
+
+        // Authorization failures must not create database records.
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('order_items', 0);
+    }
+
+    //Test that the order creation transaction rolls back if item creation fails.
+    //Atomic database operations
+    public function test_pos_order_transaction_rolls_back_when_item_creation_fails(): void
+    {
+        // Create an isolated restaurant for this test.
+        $restaurant = Restaurant::factory()->create();
+
+        // Use a nonexistent product ID to trigger a foreign-key violation.
+        // This deliberately bypasses Form Request validation to test
+        // database transaction behaviour directly.
+        $invalidProductId = 999999999;
+
+        $validated = [
+            'external_order_id' => 'POS-ROLLBACK-1001',
+            'ordered_at' => '2026-12-14 10:30:00',
+            'subtotal' => 25.00,
+            'discount' => 0,
+            'tax' => 0,
+            'total' => 25.00,
+            'payment_method' => 'card',
+            'items' => [
+                [
+                    'product_id' => $invalidProductId,
+                    'quantity' => 2,
+                    'unit_price' => 12.50,
+                ],
+            ],
+        ];
+
+        $service = app(PosOrderService::class);
+
+        // Expect MySQL to reject the invalid product reference.
+        $this->expectException(QueryException::class);
+
+        try {
+            // The order insert should succeed, but the item insert
+            // should fail because its product does not exist.
+            $service->create($validated, $restaurant->id);
+
+            $this->fail('Expected database exception was not thrown.');
+
+        } finally {
+        // The transaction must roll back the parent order
+        // when inserting an order item fails.
+
+        // Confirm the parent order was rolled back.
+        $this->assertDatabaseMissing('orders', [
+            'external_order_id' => 'POS-ROLLBACK-1001',
+            'restaurant_id' => $restaurant->id,
+        ]);
+
+        // No partial order or order-item records should remain.
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('order_items', 0);
+        }
     }
 
     #[DataProvider('invalidFinancialDataProvider')]

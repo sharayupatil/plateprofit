@@ -44,17 +44,30 @@ class PosOrderService
                 return $order;
             });
         } catch (QueryException $exception) {
-                    if (
-            ($exception->errorInfo[0] ?? null) === '23000'
-            && ($exception->errorInfo[1] ?? null) === 1062
-        ) {
-            throw new ConflictHttpException(
-                'A POS order with this external order ID already exists.',
-                $exception
-            );
-        }
+            // MySQL error 1062 indicates a duplicate-key violation.
+            $isDuplicateKey =
+                ($exception->errorInfo[0] ?? null) === '23000'
+                && ($exception->errorInfo[1] ?? null) === 1062;
 
-        throw $exception;
+            // Only handle duplicates caused by the POS order unique constraint.
+            // Other database constraint violations should not return a POS-specific 409.
+            $isPosOrderConstraint = str_contains(
+                $exception->getMessage(),
+                'orders_restaurant_source_external_unique'
+            );
+
+            if ($isDuplicateKey && $isPosOrderConstraint) {
+
+                // Return HTTP 409 when the same restaurant, source and
+                // external order ID have already been recorded.
+                throw new ConflictHttpException(
+                    'A POS order with this external order ID already exists.',
+                    $exception
+                );
+            }
+
+            // Preserve unexpected database errors for normal error handling.
+            throw $exception;
         }
     }
 
