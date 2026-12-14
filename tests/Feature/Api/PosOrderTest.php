@@ -1,0 +1,200 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Api;
+
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\Restaurant;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class PosOrderTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_pos_order_is_created_successfully(): void
+    {
+        // 1. Create a restaurant
+        $restaurant = Restaurant::factory()->create();
+
+        // 2. Create a user belonging to that restaurant
+        $user = User::factory()->create([
+            'restaurant_id' => $restaurant->id,
+        ]);
+
+        // 3. Create a product belonging to the same restaurant
+        $product = Product::factory()->create([
+            'restaurant_id' => $restaurant->id,
+        ]);
+
+        // 4. Authenticate with the required Sanctum ability
+        Sanctum::actingAs($user, ['orders:create']);
+
+        // 5. Prepare the POS order payload
+        $payload = [
+            'external_order_id' => 'POS-TEST-1001',
+            'ordered_at' => '2026-12-14 10:30:00',
+            'subtotal' => 25.00,
+            'discount' => 0,
+            'tax' => 0,
+            'total' => 25.00,
+            'payment_method' => 'card',
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'quantity' => 2,
+                    'unit_price' => 12.50,
+                ],
+            ],
+        ];
+
+        // 6. Send the API request
+        $response = $this->postJson('/api/pos/orders', $payload);
+
+        // 7. Verify the HTTP response
+        $response->assertStatus(201)
+            ->assertJsonPath(
+                'message',
+                'POS order created successfully'
+            )
+            ->assertJsonPath(
+                'restaurant_id',
+                $restaurant->id
+            )
+            ->assertJsonStructure([
+                'order_id',
+            ]);
+
+        // 8. Verify the order exists in MySQL
+        $this->assertDatabaseHas('orders', [
+            'restaurant_id' => $restaurant->id,
+            'external_order_id' => 'POS-TEST-1001',
+            'source' => 'pos_api',
+        ]);
+
+        // 9. Retrieve the created order
+        $order = Order::where(
+            'external_order_id',
+            'POS-TEST-1001'
+        )->firstOrFail();
+
+        // 10. Verify the order item was saved
+        $this->assertDatabaseHas('order_items', [
+            'order_id' => $order->id,
+            'product_id' => $product->id,
+            'quantity' => 2,
+            'unit_price' => 12.50,
+            'total' => 25.00,
+        ]);
+
+        // 11. Verify exactly one item belongs to this order
+        $this->assertCount(1, $order->items);
+    }
+
+    public function test_pos_order_rejects_invalid_product_id(): void
+    {
+        // 1. Create a restaurant
+        $restaurant = Restaurant::factory()->create();
+
+        // 2. Create a user belonging to the restaurant
+        $user = User::factory()->create([
+            'restaurant_id' => $restaurant->id,
+        ]);
+
+        // 3. Authenticate the user
+        Sanctum::actingAs($user, ['orders:create']);
+
+        // 4. Send an order with a non-existent product
+        $payload = [
+            'external_order_id' => 'POS-INVALID-1001',
+            'ordered_at' => '2026-12-14 10:30:00',
+            'subtotal' => 25.00,
+            'discount' => 0,
+            'tax' => 0,
+            'total' => 25.00,
+            'payment_method' => 'card',
+            'items' => [
+                [
+                    'product_id' => 999999999,
+                    'quantity' => 2,
+                    'unit_price' => 12.50,
+                ],
+            ],
+        ];
+
+        // 5. Send the API request
+        $response = $this->postJson('/api/pos/orders', $payload);
+
+        // 6. Verify validation fails
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors([
+                'items.0.product_id',
+            ]);
+
+        // 7. Verify no order was created
+        $this->assertDatabaseMissing('orders', [
+            'external_order_id' => 'POS-INVALID-1001',
+        ]);
+    }
+
+    public function test_pos_order_rejects_product_from_another_restaurant(): void
+    {
+        // 1. Create two separate restaurants
+        $restaurantA = Restaurant::factory()->create();
+        $restaurantB = Restaurant::factory()->create();
+
+        // 2. Create a user belonging to Restaurant A
+        $user = User::factory()->create([
+            'restaurant_id' => $restaurantA->id,
+        ]);
+
+        // 3. Create a product belonging to Restaurant B
+        $product = Product::factory()->create([
+            'restaurant_id' => $restaurantB->id,
+        ]);
+
+        // 4. Authenticate as Restaurant A's user
+        Sanctum::actingAs($user, ['orders:create']);
+
+        // 5. Prepare an order using Restaurant B's product
+        $payload = [
+            'external_order_id' => 'POS-CROSS-1001',
+            'ordered_at' => '2026-12-14 10:30:00',
+            'subtotal' => 25.00,
+            'discount' => 0,
+            'tax' => 0,
+            'total' => 25.00,
+            'payment_method' => 'card',
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'quantity' => 2,
+                    'unit_price' => 12.50,
+                ],
+            ],
+        ];
+
+        // 6. Send the API request
+        $response = $this->postJson('/api/pos/orders', $payload);
+
+        // 7. Verify validation rejects the product
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors([
+                'items.0.product_id',
+            ]);
+
+        // 8. Verify no order was created
+        $this->assertDatabaseMissing('orders', [
+            'external_order_id' => 'POS-CROSS-1001',
+        ]);
+
+        // 9. Verify no order items were created
+        $this->assertDatabaseMissing('order_items', [
+            'product_id' => $product->id,
+        ]);
+    }
+}
