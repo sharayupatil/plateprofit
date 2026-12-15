@@ -16,9 +16,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-         $middleware->web(append: [
-        HandleInertiaRequests::class,
-    ]);
+        // Trust Railway's reverse proxy so Laravel recognises HTTPS requests.
+        $middleware->trustProxies(at: '*');
+        $middleware->web(append: [
+            HandleInertiaRequests::class,
+        ]);
         $middleware->alias([
         'abilities' => CheckAbilities::class,
         'ability' => CheckForAnyAbility::class,
